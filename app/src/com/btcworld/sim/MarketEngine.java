@@ -361,7 +361,8 @@ public class MarketEngine {
         for (Object[] r : rows) {
             Coin c = bySymbol((String) r[0]);
             if (c == null) continue;
-            c.price = (Double) r[1];
+            c.realPrice = (Double) r[1];
+            c.price = c.realPrice + c.modeOffset;   // 保留模式偏移，行情刷新不打断演算曲线
             c.open24 = (Double) r[2];
             c.high24 = (Double) r[3];
             c.low24 = (Double) r[4];
@@ -380,6 +381,7 @@ public class MarketEngine {
 
         if (kl != null && tfUsed != null) {
             sel.candles = kl;
+            if (sel.modeOffset != 0) shiftCandles(sel, sel.modeOffset);  // 真实K线并入演算空间
             tfActive = tfUsed;
             lastKlineMs = System.currentTimeMillis();
             if (tfUsed.equals(timeframe)) klineDirty = false;
@@ -454,7 +456,10 @@ public class MarketEngine {
                 Coin c = coins.get(i);
                 double s = SIGMA[i];
                 double drift = 0.18 * s * Math.sin((System.currentTimeMillis() / 60000.0) + i);
-                c.price *= Math.exp(s * rnd.nextGaussian() + drift * 0.02);
+                double real = c.realPrice > 0 ? c.realPrice : c.price;
+                real *= Math.exp(s * rnd.nextGaussian() + drift * 0.02);
+                c.realPrice = real;
+                c.price = real + c.modeOffset;      // 展示价 = 真实价 + 模式偏移
                 if (c.price > c.high24) c.high24 = c.price;
                 if (c.price < c.low24) c.low24 = c.price;
                 if (c.open24 > 0) c.changePct = (c.price / c.open24 - 1) * 100;
@@ -465,6 +470,51 @@ public class MarketEngine {
         if (sel != null) {
             if (mode != Mode.LIVE || sel.bids.length == 0) buildSimBook(sel);
             if (mode != Mode.LIVE || sel.trades.isEmpty()) simTrades(sel);
+        }
+    }
+
+    // ---------------------------------------------------------------- 模式演算（让曲线跟着剧本走）
+
+    /**
+     * 按模式持仓推进价格偏移：必赚单助涨、连跪单助跌（方向随多空翻转）；
+     * 所有K线整体平移，保证图表、标记价、盈亏始终处于同一价格空间。
+     */
+    public void applyModeDrift(TradeStore store) {
+        for (Coin c : coins) {
+            double bias = store.biasFor(c.symbol);
+            double real = c.realPrice > 0 ? c.realPrice : c.price;
+            double old = c.modeOffset;
+            double next = stepOffset(real, old, bias);
+            double d = next - old;
+            c.modeOffset = next;
+            if (d != 0) {
+                c.price = real + next;
+                shiftCandles(c, d);
+            }
+        }
+    }
+
+    /** 单步偏移：bias>0 助涨 / <0 助跌 / =0 衰减回真实价；上限 ±2.5% */
+    public static double stepOffset(double real, double old, double bias) {
+        double cap = real * 0.025;
+        if (bias == 0) {
+            if (Math.abs(old) < real * 0.0002) return 0;
+            return old * 0.90;
+        }
+        double rate = 0.0007 + 0.0006 * Math.min(1.0, Math.abs(bias));
+        double next = old + Math.signum(bias) * real * rate;
+        if (next > cap) next = cap;
+        if (next < -cap) next = -cap;
+        return next;
+    }
+
+    private static void shiftCandles(Coin c, double d) {
+        for (int i = 0; i < c.candles.size(); i++) {
+            Candle k = c.candles.get(i);
+            k.o += d;
+            k.h += d;
+            k.l += d;
+            k.c += d;
         }
     }
 
@@ -530,6 +580,7 @@ public class MarketEngine {
         }
         c.candles = list;
         c.price = list.get(n - 1).c;
+        c.realPrice = c.price;
         c.open24 = c.price / (1 + (rnd.nextDouble() * 6 - 3) / 100);
         c.changePct = (c.price / c.open24 - 1) * 100;
         c.high24 = Math.max(c.price, c.open24) * 1.012;

@@ -74,6 +74,18 @@ public class TradeStore {
         }
     }
 
+    /** 该交易对的模式演算权重：>0 助涨、<0 助跌、0 无（按目标/保证金折算强度） */
+    public double biasFor(String symbol) {
+        double sum = 0;
+        for (Position p : open) {
+            if (p.effect == 0 || !p.symbol.equals(symbol)) continue;
+            double dir = (p.effect == 2) ? -p.side : p.side;   // 连跪单反向，必赚单顺向
+            double w = Math.min(1.0, p.target / Math.max(p.margin, 1e-6));
+            sum += dir * w;
+        }
+        return sum;
+    }
+
     // ---------------------------------------------------------------- 估值
 
     public double marginUsed() {

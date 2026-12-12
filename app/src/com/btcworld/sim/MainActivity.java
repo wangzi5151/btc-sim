@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             engine.simulateTick();
+            engine.applyModeDrift(store);   // 娱乐模式：让曲线朝剧本方向走
 
             for (Order o : store.checkOrders()) {
                 toast("委托成交 " + o.label() + " @ " + Ui.price(o.limitPrice));
@@ -445,7 +446,9 @@ public class MainActivity extends Activity {
         tvChange.setText(Ui.pct(c.changePct));
         tvChange.setBackgroundResource(rise ? R.drawable.pill_green : R.drawable.pill_red);
         tvChange.setTextColor(rise ? UP : DOWN);
-        tvSource.setText(engine.mode == MarketEngine.Mode.LIVE ? "● " + engine.source : "○ 本地模拟数据");
+        boolean biased = Math.abs(c.modeOffset) > c.realPrice * 0.00005 && c.realPrice > 0;
+        tvSource.setText((engine.mode == MarketEngine.Mode.LIVE ? "● " + engine.source : "○ 本地模拟数据")
+                + (biased ? " · 模式演算" : ""));
         tvSource.setTextColor(engine.mode == MarketEngine.Mode.LIVE ? UP : 0xFF8A94A6);
         tvHighLow.setText("24h高 " + Ui.price(c.high24) + "　24h低 " + Ui.price(c.low24));
         tvVol.setText("24h额 " + Ui.compact(c.quoteVol) + " USDT");
