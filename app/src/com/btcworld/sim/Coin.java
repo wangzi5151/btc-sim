@@ -1,0 +1,35 @@
+package com.btcworld.sim;
+
+import java.util.ArrayList;
+
+/** 一个交易对的行情状态 */
+public class Coin {
+    public final String symbol;   // BTCUSDT
+    public final String base;     // BTC
+    public final String name;     // 比特币
+    public final String pair;     // BTC/USDT
+
+    public double price;
+    public double open24, high24, low24, quoteVol, changePct;
+
+    public ArrayList<Candle> candles = new ArrayList<>();
+
+    /** 深度：[price, amount]，最佳价在前 */
+    public double[][] bids = new double[0][2];
+    public double[][] asks = new double[0][2];
+
+    /** 最新成交（新→旧）：{price, qty, timeMs, side(1=主动买/0=主动卖)} */
+    public final ArrayList<double[]> trades = new ArrayList<>();
+
+    public Coin(String symbol, String base, String name, double seed) {
+        this.symbol = symbol;
+        this.base = base;
+        this.name = name;
+        this.pair = base + "/USDT";
+        this.price = seed;
+        this.open24 = seed;
+        this.high24 = seed;
+        this.low24 = seed;
+        this.changePct = 0;
+    }
+}

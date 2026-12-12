@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">币界模拟·虚拟交易</string>
+
+    <string name="disclaimer_title">温馨提示</string>
+    <string name="disclaimer_msg">本应用为娱乐性质的模拟交易游戏。\n\n行情价格来自公开交易所的实时数据，但下单、持仓、资金与盈亏全部为本地模拟，不接入任何真实交易，也不涉及任何真实资金。\n\n本应用不构成任何投资建议，请勿据此进行真实投资或交易。</string>
+    <string name="disclaimer_ok">我知道了</string>
+
+    <string name="tab_market">行情</string>
+    <string name="tab_positions">持仓</string>
+    <string name="tab_assets">资产</string>
+
+    <string name="long_btn">买入 / 做多</string>
+    <string name="short_btn">卖出 / 做空</string>
+
+    <string name="no_position">暂无持仓，去行情页开一笔试试</string>
+</resources>

@@ -1,0 +1,15 @@
+# 构建产物
+build/
+*.apk
+*.idsig
+
+# 签名密钥（本地生成，勿提交）
+debug.keystore
+
+# 依赖工具
+tools/r8.jar
+
+# 杂项
+__pycache__/
+*.pyc
+.DS_Store
