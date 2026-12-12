@@ -23,6 +23,10 @@ public class OrderBookView extends View {
     private final Paint pBar = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pRect = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    /** 深度条宽度插值状态（0..1 归一化） */
+    private float[] animAsk = new float[0];
+    private float[] animBid = new float[0];
+
     public OrderBookView(Context c) {
         this(c, null);
     }
@@ -92,6 +96,23 @@ public class OrderBookView extends View {
         }
         double bothMax = Math.max(askMax, bidMax);
 
+        // 深度条宽度缓动
+        boolean moving = false;
+        if (animAsk.length != askN) animAsk = new float[askN];
+        if (animBid.length != bidN) animBid = new float[bidN];
+        for (int i = 0; i < askN; i++) {
+            float t = bothMax > 0 ? (float) (askCum[i] / bothMax) : 0;
+            float d = t - animAsk[i];
+            if (Math.abs(d) > 0.003f) { animAsk[i] += d * 0.32f; moving = true; }
+            else animAsk[i] = t;
+        }
+        for (int i = 0; i < bidN; i++) {
+            float t = bothMax > 0 ? (float) (bidCum[i] / bothMax) : 0;
+            float d = t - animBid[i];
+            if (Math.abs(d) > 0.003f) { animBid[i] += d * 0.32f; moving = true; }
+            else animBid[i] = t;
+        }
+
         // 卖单（自高向低，最低价贴近价差行）
         for (int r = 0; r < LEVELS; r++) {
             int i = LEVELS - 1 - r;          // 显示顺序：最上面是最高价
@@ -99,7 +120,7 @@ public class OrderBookView extends View {
             if (i >= askN) continue;
             double price = asks[i][0], amt = asks[i][1];
             drawLevel(cv, w, top, rowH, price, amt, price * amt,
-                    askCum[i], bothMax, DOWN, padL, padRAmount, padRTotal, true);
+                    animAsk[i], DOWN, padL, padRAmount, padRTotal);
         }
 
         // 价差行
@@ -126,18 +147,20 @@ public class OrderBookView extends View {
             if (i >= bidN) continue;
             double price = bids[i][0], amt = bids[i][1];
             drawLevel(cv, w, top, rowH, price, amt, price * amt,
-                    bidCum[i], bothMax, UP, padL, padRAmount, padRTotal, false);
+                    animBid[i], UP, padL, padRAmount, padRTotal);
         }
+
+        if (moving) postInvalidateDelayed(50);
     }
 
     private void drawLevel(Canvas cv, float w, float top, float rowH,
                            double price, double amt, double total,
-                           double cum, double bothMax, int color,
-                           float padL, float padRAmount, float padRTotal, boolean ask) {
+                           float depth, int color,
+                           float padL, float padRAmount, float padRTotal) {
         // 深度条（从右往左）
-        if (bothMax > 0) {
-            float bw = (float) (cum / bothMax) * w;
-            pBar.setColor(ask ? 0x26F6465D : 0x262EBD85);
+        if (depth > 0) {
+            float bw = depth * w;
+            pBar.setColor(UP == color ? 0x262EBD85 : 0x26F6465D);
             cv.drawRect(w - bw, top, w, top + rowH, pBar);
         }
         float baseline = top + rowH * 0.68f;

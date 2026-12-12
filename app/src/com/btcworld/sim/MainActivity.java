@@ -11,6 +11,11 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AlphaAnimation;
+import android.view.animation.Animation;
+import android.view.animation.AnimationSet;
+import android.view.animation.OvershootInterpolator;
+import android.view.animation.ScaleAnimation;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -49,6 +54,18 @@ public class MainActivity extends Activity {
     private TextView tvStatTrades, tvStatWin, tvStatLiq, btnReset;
     private TextView tvModeBadge, tvModeDesc;
     private LinearLayout modeRow;
+    private TextView fxOverlay;
+    private View fxScrim;
+
+    // 价格跳动闪烁 / 庆祝去重
+    private String lastPriceText = "";
+    private double lastPriceVal = 0;
+    private long celebratedAt = 0;
+    private final Runnable unflashPrice = new Runnable() {
+        @Override public void run() {
+            if (tvPrice != null) tvPrice.setBackgroundColor(0x00000000);
+        }
+    };
 
     private final ArrayList<LinearLayout> chipBoxes = new ArrayList<>();
     private final ArrayList<TextView> chipPrices = new ArrayList<>();
@@ -129,6 +146,9 @@ public class MainActivity extends Activity {
         tvModeBadge = findViewById(R.id.tvModeBadge);
         modeRow = findViewById(R.id.modeRow);
         tvModeDesc = findViewById(R.id.tvModeDesc);
+        fxOverlay = findViewById(R.id.fxOverlay);
+        fxScrim = findViewById(R.id.fxScrim);
+        celebratedAt = System.currentTimeMillis();   // 只庆祝本次启动后的新平仓
 
         buildChips();
         buildTimeframes();
@@ -307,18 +327,83 @@ public class MainActivity extends Activity {
 
     private void updateModeBadge() {
         if (store.mode == TradeStore.MODE_NORMAL) {
+            tvModeBadge.clearAnimation();
             tvModeBadge.setVisibility(View.GONE);
         } else if (store.mode == TradeStore.MODE_BUFFETT) {
             tvModeBadge.setVisibility(View.VISIBLE);
             tvModeBadge.setText("巴菲特模式");
             tvModeBadge.setBackgroundResource(R.drawable.pill_orange);
             tvModeBadge.setTextColor(0xFFF7931A);
+            pulseBadge();
         } else {
             tvModeBadge.setVisibility(View.VISIBLE);
             tvModeBadge.setText("赌神模式");
             tvModeBadge.setBackgroundResource(R.drawable.pill_purple);
             tvModeBadge.setTextColor(0xFFA78BFA);
+            pulseBadge();
         }
+    }
+
+    /** 模式角标呼吸闪烁 */
+    private void pulseBadge() {
+        if (tvModeBadge.getAnimation() != null) return;
+        AlphaAnimation a = new AlphaAnimation(0.3f, 1f);
+        a.setDuration(850);
+        a.setRepeatCount(Animation.INFINITE);
+        a.setRepeatMode(Animation.REVERSE);
+        tvModeBadge.startAnimation(a);
+    }
+
+    // ---------------------------------------------------------------- 庆祝浮层
+
+    /** 收益率 ≥100% 的平仓触发全屏庆祝动效（去重按平仓时间） */
+    private void checkCelebration() {
+        if (store.history.isEmpty()) return;
+        Position last = store.history.get(0);
+        if (last.closeTime <= celebratedAt) return;
+        celebratedAt = last.closeTime;
+        if (last.closed && last.pnl > 0 && last.roe >= 100) {
+            celebrate("大赚！\n" + Ui.signed(last.pnl) + " USDT\n+" + (int) last.roe + "%");
+        }
+    }
+
+    private void celebrate(String text) {
+        fxOverlay.setText(text);
+        fxOverlay.setVisibility(View.VISIBLE);
+        fxScrim.setVisibility(View.VISIBLE);
+
+        AnimationSet in = new AnimationSet(true);
+        ScaleAnimation sc = new ScaleAnimation(0.5f, 1.08f, 0.5f, 1.08f,
+                Animation.RELATIVE_TO_SELF, 0.5f,
+                Animation.RELATIVE_TO_SELF, 0.5f);
+        sc.setDuration(360);
+        AlphaAnimation al = new AlphaAnimation(0f, 1f);
+        al.setDuration(300);
+        in.addAnimation(sc);
+        in.addAnimation(al);
+        in.setInterpolator(new OvershootInterpolator(1.4f));
+        fxOverlay.startAnimation(in);
+
+        AlphaAnimation scrimIn = new AlphaAnimation(0f, 1f);
+        scrimIn.setDuration(280);
+        fxScrim.startAnimation(scrimIn);
+
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                AlphaAnimation out1 = new AlphaAnimation(1f, 0f);
+                out1.setDuration(340);
+                AlphaAnimation out2 = new AlphaAnimation(1f, 0f);
+                out2.setDuration(340);
+                fxOverlay.startAnimation(out1);
+                fxScrim.startAnimation(out2);
+                ui.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        fxOverlay.setVisibility(View.GONE);
+                        fxScrim.setVisibility(View.GONE);
+                    }
+                }, 350);
+            }
+        }, 1600);
     }
 
     // ---------------------------------------------------------------- 页面切换
@@ -345,7 +430,16 @@ public class MainActivity extends Activity {
         if (c == null) return;
 
         tvSymbol.setText(c.pair);
-        tvPrice.setText(Ui.price(c.price));
+        String ps = Ui.price(c.price);
+        tvPrice.setText(ps);
+        // 价格跳动闪烁（绿涨红跌）
+        if (!lastPriceText.isEmpty() && !ps.equals(lastPriceText)) {
+            tvPrice.setBackgroundColor(c.price > lastPriceVal ? 0x332EBD85 : 0x33F6465D);
+            ui.removeCallbacks(unflashPrice);
+            ui.postDelayed(unflashPrice, 380);
+        }
+        lastPriceText = ps;
+        lastPriceVal = c.price;
         boolean rise = c.changePct >= 0;
         tvPrice.setTextColor(rise ? UP : DOWN);
         tvChange.setText(Ui.pct(c.changePct));
@@ -370,6 +464,7 @@ public class MainActivity extends Activity {
         int pend = store.pendingCount();
         tabPositions.setText(pend > 0 ? "持仓 (" + pend + ")" : "持仓");
         updateModeBadge();
+        checkCelebration();
 
         if (tab == 1) {
             tvPosEquity.setText(Ui.usdt(store.equity()));

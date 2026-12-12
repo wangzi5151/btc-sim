@@ -7,12 +7,14 @@
     android:background="@color/bg">
 
     <ImageView
+        android:id="@+id/splashIcon"
         android:layout_width="96dp"
         android:layout_height="96dp"
         android:src="@mipmap/ic_launcher"
         android:contentDescription="@string/app_name" />
 
     <TextView
+        android:id="@+id/splashTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"

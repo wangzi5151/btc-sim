@@ -52,6 +52,8 @@ public class CandlestickChartView extends View {
     private float zoom = 62f;            // 可见K线根数
     private float lastSlot = 10f;        // 上次绘制的单根宽度
     private float panAccum = 0;
+    /** 最新收盘价的动画插值（让K线平滑走动而不是每秒跳一下） */
+    private float animClose = Float.NaN;
     private int mode = MODE_NONE;
     private float lastX, lastY, lastDist;
     private final Handler gesture = new Handler(Looper.getMainLooper());
@@ -124,6 +126,7 @@ public class CandlestickChartView extends View {
             pText.setTextAlign(Paint.Align.LEFT);
             return;
         }
+        stepAnim();
 
         float padL = dp(4), padR = dp(56), padT = dp(16), padB = dp(16);
         float cw = w - padL - padR;
@@ -209,18 +212,23 @@ public class CandlestickChartView extends View {
             cv.drawRect(x - bodyW / 2, volBase - bh, x + bodyW / 2, volBase, pFill);
         }
 
-        // 蜡烛
+        // 蜡烛（最新一根的收盘价做平滑插值）
+        boolean animLast = offset == 0 && !Float.isNaN(animClose);
         for (int i = start; i < start + n; i++) {
             Candle k = data.get(i);
             float x = padL + (i - start + 0.5f) * slot;
-            boolean up = k.c >= k.o;
+            boolean isLast = animLast && i == data.size() - 1;
+            double dc = isLast ? animClose : k.c;
+            double dh = isLast ? Math.max(k.h, dc) : k.h;
+            double dl = isLast ? Math.min(k.l, dc) : k.l;
+            boolean up = dc >= k.o;
             int col = up ? UP : DOWN;
             pStroke.setColor(col);
-            float yh = yOf(k.h);
-            float yl = yOf(k.l);
+            float yh = yOf(dh);
+            float yl = yOf(dl);
             cv.drawLine(x, yh, x, yl, pStroke);
             float yo = yOf(k.o);
-            float yc = yOf(k.c);
+            float yc = yOf(dc);
             float top = Math.min(yo, yc);
             float bottom = Math.max(yo, yc);
             if (bottom - top < dp(1)) bottom = top + dp(1);
@@ -232,10 +240,11 @@ public class CandlestickChartView extends View {
         drawMa(cv, ma7, start, n, slot, padL, priceH, padT, max, range, MA7C, path7);
         drawMa(cv, ma25, start, n, slot, padL, priceH, padT, max, range, MA25C, path25);
 
-        // 最新价虚线 + 标签
+        // 最新价虚线 + 标签（跟随插值动画）
         Candle last = data.get(data.size() - 1);
-        float ly = yOf(last.c);
-        boolean lastUp = last.c >= last.o;
+        double lastDraw = (offset == 0 && !Float.isNaN(animClose)) ? animClose : last.c;
+        float ly = yOf(lastDraw);
+        boolean lastUp = lastDraw >= last.o;
         pDash.setColor(lastUp ? UP : DOWN);
         cv.drawLine(padL, ly, padL + cw, ly, pDash);
         pTag.setColor(lastUp ? UP : DOWN);
@@ -244,7 +253,7 @@ public class CandlestickChartView extends View {
         pText.setColor(Color.WHITE);
         pText.setTextAlign(Paint.Align.CENTER);
         pText.setTextSize(sp(9));
-        cv.drawText(Ui.price(last.c), (w - padR + dp(1) + w - dp(2)) / 2, ly + sp(3.5f), pText);
+        cv.drawText(Ui.price(lastDraw), (w - padR + dp(1) + w - dp(2)) / 2, ly + sp(3.5f), pText);
         pText.setTextSize(sp(9.5f));
 
         // 均线图例
@@ -324,6 +333,23 @@ public class CandlestickChartView extends View {
     private float yOf(double p) {
         if (cRange <= 0) return cPadT;
         return cPadT + (float) ((cMax - p) / cRange) * cPriceH;
+    }
+
+    /** 最新收盘价向目标价缓动，驱动自身持续重绘直到收敛 */
+    private void stepAnim() {
+        float target = (float) data.get(data.size() - 1).c;
+        if (Float.isNaN(animClose)) {
+            animClose = target;
+            return;
+        }
+        float diff = target - animClose;
+        float eps = Math.max(1e-4f, Math.abs(target) * 1e-6f);
+        if (Math.abs(diff) > eps) {
+            animClose += diff * 0.30f;
+            postInvalidateDelayed(50);
+        } else {
+            animClose = target;
+        }
     }
 
     private void drawMa(Canvas cv, double[] ma, int start, int n, float slot, float padL,
