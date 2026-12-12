@@ -61,6 +61,8 @@ public class MainActivity extends Activity {
     private String lastPriceText = "";
     private double lastPriceVal = 0;
     private long celebratedAt = 0;
+    private long lastFlashAt = 0;
+    private boolean lastFlashDir = true;
     private final Runnable unflashPrice = new Runnable() {
         @Override public void run() {
             if (tvPrice != null) tvPrice.setBackgroundColor(0x00000000);
@@ -88,6 +90,7 @@ public class MainActivity extends Activity {
             try {
                 engine.simulateTick();
                 engine.applyModeDrift(store);   // 娱乐模式：让曲线朝剧本方向走
+                engine.smoothTick();            // 显示价平滑跟随目标价（消除锯齿跳变）
 
                 for (Order o : store.checkOrders()) {
                     toast("委托成交 " + o.label() + " @ " + Ui.price(o.limitPrice));
@@ -302,10 +305,14 @@ public class MainActivity extends Activity {
             t.setLayoutParams(lp);
             t.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
+                    int prev = store.mode;
                     store.mode = m;
+                    store.applyModeToOpen();     // 立即作用于已持仓：退出模式 = 演算清零
                     store.save();
                     syncModeUi();
-                    toast("已切换模式：" + modeName(m));
+                    toast("已切换：" + modeName(m)
+                            + (m == TradeStore.MODE_NORMAL && prev != TradeStore.MODE_NORMAL
+                            ? " · 全部持仓演算已关闭" : ""));
                 }
             });
             modeRow.addView(t);
@@ -445,11 +452,18 @@ public class MainActivity extends Activity {
         tvSymbol.setText(c.pair);
         String ps = Ui.price(c.price);
         tvPrice.setText(ps);
-        // 价格跳动闪烁（绿涨红跌）
+        // 价格跳动闪烁（绿涨红跌）：带冷却与幅度阈值，平滑走价时不至于每秒都闪
         if (!lastPriceText.isEmpty() && !ps.equals(lastPriceText)) {
-            tvPrice.setBackgroundColor(c.price > lastPriceVal ? 0x332EBD85 : 0x33F6465D);
-            ui.removeCallbacks(unflashPrice);
-            ui.postDelayed(unflashPrice, 380);
+            boolean dirUp = c.price > lastPriceVal;
+            double move = lastPriceVal > 0 ? Math.abs(c.price / lastPriceVal - 1) : 0;
+            long now = System.currentTimeMillis();
+            if (now - lastFlashAt > 1800 && (move >= 0.0002 || dirUp != lastFlashDir)) {
+                tvPrice.setBackgroundColor(dirUp ? 0x332EBD85 : 0x33F6465D);
+                ui.removeCallbacks(unflashPrice);
+                ui.postDelayed(unflashPrice, 380);
+                lastFlashAt = now;
+                lastFlashDir = dirUp;
+            }
         }
         lastPriceText = ps;
         lastPriceVal = c.price;

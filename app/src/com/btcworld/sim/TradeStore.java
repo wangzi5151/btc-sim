@@ -55,24 +55,52 @@ public class TradeStore {
         save();
     }
 
-    /** 按当前模式给新持仓分配盈亏规则（开仓瞬间确定，之后不随模式切换改变） */
-    private void assignEffect(Position p) {
+    /** 按模式给持仓分配盈亏规则（纯函数，可单测）：seq 用于赌神 5 笔循环 */
+    public static void assignEffectStatic(Position p, int mode, int seq, long seed) {
         if (mode == MODE_BUFFETT) {
             p.effect = 1;
-            p.target = p.margin * (0.03 + rnd.nextDouble() * 0.05);      // 至少 +3%~8% 保证金
+            p.target = p.margin * (0.03 + 0.05 * hash01(seed));      // 至少 +3%~8% 保证金
         } else if (mode == MODE_GAMBLER) {
-            gamblerSeq++;
-            if (gamblerSeq % 5 == 0) {
+            if (seq % 5 == 0) {
                 p.effect = 3;
-                p.target = p.margin * (1.2 + rnd.nextDouble() * 1.8);    // 大赚 +120%~300%
+                p.target = p.margin * (1.2 + 1.8 * hash01(seed));    // 大赚 +120%~300%
             } else {
                 p.effect = 2;
-                p.target = p.margin * (0.10 + rnd.nextDouble() * 0.20);  // 必亏 -10%~30%
+                p.target = p.margin * (0.10 + 0.20 * hash01(seed));  // 必亏 -10%~30%
             }
         } else {
             p.effect = 0;
             p.target = 0;
         }
+    }
+
+    private static double hash01(long v) {
+        long x = v * 6364136223846793005L + 1442695040888963407L;
+        return ((x >>> 11) & 0xFFFFFL) / (double) 0xFFFFFL;
+    }
+
+    private void assignEffect(Position p) {
+        if (mode == MODE_GAMBLER) {
+            gamblerSeq++;
+            assignEffectStatic(p, MODE_GAMBLER, gamblerSeq, p.openTime);
+        } else {
+            assignEffectStatic(p, mode, 0, p.openTime);
+        }
+    }
+
+    /** 模式切换即时作用于全部已持仓：切回普通 = 全部清零演算，数值立即回归真实 */
+    public void applyModeToOpen() {
+        int seq = gamblerSeq;
+        for (Position p : open) {
+            if (mode == MODE_GAMBLER) {
+                seq++;
+                assignEffectStatic(p, MODE_GAMBLER, seq, p.openTime);
+            } else {
+                assignEffectStatic(p, mode, 0, p.openTime);
+            }
+        }
+        gamblerSeq = seq;
+        touch();
     }
 
     /** 该交易对的模式演算权重：>0 助涨、<0 助跌、0 无（按目标/保证金折算强度） */

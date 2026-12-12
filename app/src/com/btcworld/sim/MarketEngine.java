@@ -368,13 +368,12 @@ public class MarketEngine {
             Coin c = bySymbol((String) r[0]);
             if (c == null) continue;
             c.realPrice = (Double) r[1];
-            c.price = c.realPrice + c.modeOffset;   // 保留模式偏移，行情刷新不打断演算曲线
+            c.targetPrice = c.realPrice + c.modeOffset;   // 目标价；显示价由 smoothTick 平滑跟随
             c.open24 = (Double) r[2];
             c.high24 = (Double) r[3];
             c.low24 = (Double) r[4];
             c.quoteVol = (Double) r[5];
             c.changePct = (Double) r[6];
-            tickCandle(c, mode == Mode.LIVE && c == selected);
         }
 
         Coin sel = selected;
@@ -463,14 +462,13 @@ public class MarketEngine {
                 Coin c = coins.get(i);
                 double s = SIGMA[i];
                 double drift = 0.18 * s * Math.sin((System.currentTimeMillis() / 60000.0) + i);
-                double real = c.realPrice > 0 ? c.realPrice : c.price;
+                double real = c.realPrice > 0 ? c.realPrice : c.targetPrice;
                 real *= Math.exp(s * rnd.nextGaussian() + drift * 0.02);
                 c.realPrice = real;
-                c.price = real + c.modeOffset;      // 展示价 = 真实价 + 模式偏移
+                c.targetPrice = real + c.modeOffset;   // 目标价；显示价由 smoothTick 平滑跟随
                 if (c.price > c.high24) c.high24 = c.price;
                 if (c.price < c.low24) c.low24 = c.price;
                 if (c.open24 > 0) c.changePct = (c.price / c.open24 - 1) * 100;
-                tickCandle(c, false);
             }
         }
         Coin sel = selected;
@@ -478,6 +476,26 @@ public class MarketEngine {
             if (mode != Mode.LIVE || sel.bids.length == 0) buildSimBook(sel);
             if (mode != Mode.LIVE || sel.trades.isEmpty()) simTrades(sel);
         }
+    }
+
+    /**
+     * 每秒驱动：显示价向目标价平滑靠拢（0.35 系数），并更新K线。
+     * 这是消除"锯齿跳变/卡顿"的关键——真实行情 3 秒一跳、模式偏移每秒推进，
+     * 都不再直接打到显示价上，而是被平滑插值吸收。
+     */
+    public void smoothTick() {
+        for (Coin c : coins) {
+            c.price = smoothStep(c.price, c.targetPrice);
+            tickCandle(c, mode == Mode.LIVE && c == selected);
+        }
+    }
+
+    /** 单步平滑（纯函数，便于单测）：向目标靠拢 35%，极小差距时吸附 */
+    public static double smoothStep(double price, double target) {
+        double gap = target - price;
+        double eps = Math.max(1e-9, Math.abs(target) * 2e-5);
+        if (Math.abs(gap) <= eps) return target;
+        return price + gap * 0.35;
     }
 
     // ---------------------------------------------------------------- 模式演算（让曲线跟着剧本走）
@@ -489,13 +507,13 @@ public class MarketEngine {
     public void applyModeDrift(TradeStore store) {
         for (Coin c : coins) {
             double bias = store.biasFor(c.symbol);
-            double real = c.realPrice > 0 ? c.realPrice : c.price;
+            double real = c.realPrice > 0 ? c.realPrice : c.targetPrice;
             double old = c.modeOffset;
             double next = stepOffset(real, old, bias);
             double d = next - old;
             c.modeOffset = next;
             if (d != 0) {
-                c.price = real + next;
+                c.targetPrice = real + next;    // 只改目标价；显示价由 smoothTick 平滑跟随
                 shiftCandles(c, d);
             }
         }
@@ -506,7 +524,7 @@ public class MarketEngine {
         double cap = real * 0.025;
         if (bias == 0) {
             if (Math.abs(old) < real * 0.0002) return 0;
-            return old * 0.90;
+            return old * 0.72;      // 快速回归真实行情（约 8 秒归零）
         }
         double rate = 0.0007 + 0.0006 * Math.min(1.0, Math.abs(bias));
         double next = old + Math.signum(bias) * real * rate;
@@ -588,6 +606,7 @@ public class MarketEngine {
         c.candles = list;
         c.candlesFromFetch = false;
         c.price = list.get(n - 1).c;
+        c.targetPrice = c.price;
         c.realPrice = c.price;
         c.open24 = c.price / (1 + (rnd.nextDouble() * 6 - 3) / 100);
         c.changePct = (c.price / c.open24 - 1) * 100;
