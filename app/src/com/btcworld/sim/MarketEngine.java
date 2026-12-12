@@ -110,6 +110,12 @@ public class MarketEngine {
         if (c == null || c == selected) return;
         selected = c;
         klineDirty = true;
+        // 未拉取过真实K线的币种：种子K线可能停在旧价位，整体平移到现价避免图表错位
+        if (!c.candlesFromFetch && !c.candles.isEmpty()) {
+            Candle lastC = c.candles.get(c.candles.size() - 1);
+            double d = c.price - lastC.c;
+            if (d != 0 && Math.abs(d) < c.price) shiftCandles(c, d);
+        }
     }
 
     public void setTimeframe(String tf) {
@@ -381,6 +387,7 @@ public class MarketEngine {
 
         if (kl != null && tfUsed != null) {
             sel.candles = kl;
+            sel.candlesFromFetch = true;
             if (sel.modeOffset != 0) shiftCandles(sel, sel.modeOffset);  // 真实K线并入演算空间
             tfActive = tfUsed;
             lastKlineMs = System.currentTimeMillis();
@@ -579,6 +586,7 @@ public class MarketEngine {
             list.add(new Candle(t, open, hi, lo, close, simVol(c) * (0.5 + rnd.nextDouble())));
         }
         c.candles = list;
+        c.candlesFromFetch = false;
         c.price = list.get(n - 1).c;
         c.realPrice = c.price;
         c.open24 = c.price / (1 + (rnd.nextDouble() * 6 - 3) / 100);

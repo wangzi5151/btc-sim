@@ -68,10 +68,10 @@ public class OrderBookView extends View {
         pText.setColor(FAINT);
         pText.setTextSize(sp(9));
         pText.setTextAlign(Paint.Align.LEFT);
-        cv.drawText("价格(USDT)", padL, rowH * 0.66f, pText);
+        cv.drawText("价格(USDT)", padL, rowH * 0.72f, pText);
         pText.setTextAlign(Paint.Align.RIGHT);
-        cv.drawText("数量", padRAmount - dp(10), rowH * 0.66f, pText);
-        cv.drawText("金额", padRTotal, rowH * 0.66f, pText);
+        cv.drawText("数量", padRAmount - dp(10), rowH * 0.72f, pText);
+        cv.drawText("金额", padRTotal, rowH * 0.72f, pText);
         pText.setTextSize(sp(10));
 
         if (askN == 0 && bidN == 0) {
@@ -134,10 +134,10 @@ public class OrderBookView extends View {
             pText.setColor(SUB);
             pText.setTextAlign(Paint.Align.LEFT);
             cv.drawText("价差 " + Ui.price(spread) + " (" + String.format(java.util.Locale.US, "%.3f%%", spPct) + ")",
-                    padL, spTop + rowH * 0.66f, pText);
+                    padL, spTop + rowH * 0.72f, pText);
             pText.setTextAlign(Paint.Align.RIGHT);
             pText.setColor(TEXT);
-            cv.drawText(Ui.price(mid), padRTotal, spTop + rowH * 0.66f, pText);
+            cv.drawText(Ui.price(mid), padRTotal, spTop + rowH * 0.72f, pText);
         }
 
         // 买单（自高向低）
@@ -163,7 +163,7 @@ public class OrderBookView extends View {
             pBar.setColor(UP == color ? 0x262EBD85 : 0x26F6465D);
             cv.drawRect(w - bw, top, w, top + rowH, pBar);
         }
-        float baseline = top + rowH * 0.68f;
+        float baseline = top + rowH * 0.72f;
 
         pText.setTextAlign(Paint.Align.LEFT);
         pText.setColor(color);

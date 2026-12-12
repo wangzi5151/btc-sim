@@ -107,6 +107,16 @@ public class CandlestickChartView extends View {
         invalidate();
     }
 
+    /** 切换币种/周期时复位视图：回到最新、恢复默认缩放、清除光标 */
+    public void resetView() {
+        offset = 0;
+        panAccum = 0;
+        zoom = 62f;
+        cross = false;
+        mode = MODE_NONE;
+        invalidate();
+    }
+
     private float dp(float v) {
         return v * getResources().getDisplayMetrics().density;
     }
@@ -137,12 +147,13 @@ public class CandlestickChartView extends View {
 
         int total = data.size();
         int want = Math.round(zoom);
-        int n = Math.max(6, Math.min(want, Math.min(160, total)));
+        int n = Math.min(total, Math.max(6, Math.min(want, 160)));   // 数据不足时以数据为准，防止越界
         if (offset > total - n) offset = Math.max(0, total - n);
         if (offset < 0) offset = 0;
         int end = total - offset;
         int start = end - n;
         if (start < 0) start = 0;
+        if (start + n > total) n = total - start;                     // 双保险
         float slot = cw / n;
         lastSlot = slot;
         float bodyW = Math.max(dp(1.6f), slot * 0.62f);

@@ -24,6 +24,9 @@ public class Coin {
     /** 最新成交（新→旧）：{price, qty, timeMs, side(1=主动买/0=主动卖)} */
     public final ArrayList<double[]> trades = new ArrayList<>();
 
+    /** K线是否来自交易所拉取（false = 本地种子，切换币种时需对齐价位） */
+    public boolean candlesFromFetch = false;
+
     public Coin(String symbol, String base, String name, double seed) {
         this.symbol = symbol;
         this.base = base;

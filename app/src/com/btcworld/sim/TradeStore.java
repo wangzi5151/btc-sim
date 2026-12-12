@@ -7,6 +7,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 /** 虚拟资金账户：余额、限价委托、持仓、历史记录，持久化到 SharedPreferences */
@@ -76,6 +77,11 @@ public class TradeStore {
 
     /** 该交易对的模式演算权重：>0 助涨、<0 助跌、0 无（按目标/保证金折算强度） */
     public double biasFor(String symbol) {
+        return biasOf(open, symbol);
+    }
+
+    /** 纯函数版本（便于单测）：方向 = (连跪单反向、必赚单顺向) × 多空符号 × 强度 */
+    public static double biasOf(List<Position> open, String symbol) {
         double sum = 0;
         for (Position p : open) {
             if (p.effect == 0 || !p.symbol.equals(symbol)) continue;
@@ -232,12 +238,11 @@ public class TradeStore {
         for (Position p : new ArrayList<>(open)) {
             Coin c = MarketEngine.get().bySymbol(p.symbol);
             if (c == null) continue;
-            if (p.hitTp(c.price) || p.hitSl(c.price)) hit.add(p);
-        }
-        for (Position p : hit) {
-            Coin c = MarketEngine.get().bySymbol(p.symbol);
-            boolean tp = p.hitTp(c.price);
-            close(p, c.price, tp ? "止盈" : "止损");
+            if (p.hitTp(c.price) || p.hitSl(c.price)) {
+                boolean tp = p.hitTp(c.price);
+                close(p, c.price, tp ? "止盈" : "止损");
+                hit.add(p);
+            }
         }
         return hit;
     }
@@ -248,14 +253,12 @@ public class TradeStore {
         for (Position p : new ArrayList<>(open)) {
             Coin c = MarketEngine.get().bySymbol(p.symbol);
             if (c == null) continue;
-            if (p.adjust(p.grossPnl(c.price)) <= -p.margin * 0.95) hit.add(p);
+            if (p.adjust(p.grossPnl(c.price)) <= -p.margin * 0.95) {
+                close(p, c.price, "强平");
+                liquidateCount++;
+                hit.add(p);
+            }
         }
-        for (Position p : hit) {
-            Coin c = MarketEngine.get().bySymbol(p.symbol);
-            close(p, c.price, "强平");
-            liquidateCount++;
-        }
-        if (!hit.isEmpty()) touch();
         return hit;
     }
 

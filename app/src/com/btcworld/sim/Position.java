@@ -60,8 +60,9 @@ public class Position {
 
     private double ramp() {
         long held = System.currentTimeMillis() - openTime;
-        if (held <= 0) return 0.05;
-        return Math.max(0.05, Math.min(1.0, held / 30000.0));
+        // 15 秒铺满、下限 0.2：持多久都至少兑现剧本的 20%，持有越久越接近完整目标
+        if (held <= 0) return 0.2;
+        return Math.max(0.2, Math.min(1.0, held / 15000.0));
     }
 
     /** 持仓卡上的模式角标文案，普通模式为空 */

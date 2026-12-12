@@ -197,7 +197,7 @@
                 <com.btcworld.sim.OrderBookView
                     android:id="@+id/book"
                     android:layout_width="match_parent"
-                    android:layout_height="212dp"
+                    android:layout_height="228dp"
                     android:layout_marginTop="6dp" />
 
                 <com.btcworld.sim.RecentTradesView

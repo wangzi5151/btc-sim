@@ -76,24 +76,34 @@ public class MainActivity extends Activity {
     private BaseAdapter histAdapter;
     private ArrayList<Position> records = new ArrayList<>();
 
+    // 列表视图缓存：仅当持仓/委托变化时重建，避免每秒重建导致滚动位置跳动
+    private final ArrayList<View> posViews = new ArrayList<>();
+    private final ArrayList<Position> posBound = new ArrayList<>();
+    private final ArrayList<View> orderViews = new ArrayList<>();
+    private final ArrayList<Order> orderBound = new ArrayList<>();
+
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            engine.simulateTick();
-            engine.applyModeDrift(store);   // 娱乐模式：让曲线朝剧本方向走
+            try {
+                engine.simulateTick();
+                engine.applyModeDrift(store);   // 娱乐模式：让曲线朝剧本方向走
 
-            for (Order o : store.checkOrders()) {
-                toast("委托成交 " + o.label() + " @ " + Ui.price(o.limitPrice));
-            }
-            for (Position p : store.checkTpSl()) {
-                toast(p.base + "/USDT " + p.reason + "平仓  盈亏 " + Ui.signed(p.pnl) + " USDT");
-            }
-            for (Position p : store.checkLiquidation()) {
-                toast(p.base + "/USDT " + (p.side > 0 ? "多" : "空") + "单已强平  亏损 "
-                        + Ui.signed(p.pnl) + " USDT");
-            }
+                for (Order o : store.checkOrders()) {
+                    toast("委托成交 " + o.label() + " @ " + Ui.price(o.limitPrice));
+                }
+                for (Position p : store.checkTpSl()) {
+                    toast(p.base + "/USDT " + p.reason + "平仓  盈亏 " + Ui.signed(p.pnl) + " USDT");
+                }
+                for (Position p : store.checkLiquidation()) {
+                    toast(p.base + "/USDT " + (p.side > 0 ? "多" : "空") + "单已强平  亏损 "
+                            + Ui.signed(p.pnl) + " USDT");
+                }
 
-            refresh();
+                refresh();
+            } catch (Throwable ignored) {
+                // 防御：任何单帧异常都不应让应用崩溃或中断主循环
+            }
             ui.postDelayed(this, 1000);
         }
     };
@@ -188,7 +198,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        ui.removeCallbacks(tick);
+        ui.removeCallbacksAndMessages(null);   // 清理 tick / 闪烁 / 庆祝等全部延时回调
         store.save();
         engine.stop();
         super.onDestroy();
@@ -226,6 +236,7 @@ public class MainActivity extends Activity {
                     engine.select(c);
                     for (int i = 0; i < engine.coins.size(); i++)
                         chipBoxes.get(i).setSelected(engine.coins.get(i) == c);
+                    chart.resetView();          // 切换币种：回到最新K线
                     refresh();
                 }
             });
@@ -259,6 +270,7 @@ public class MainActivity extends Activity {
                         o.setSelected(sel);
                         o.setTextColor(sel ? 0xFF0B0E11 : 0xFF8A94A6);
                     }
+                    chart.resetView();          // 切换周期：回到最新K线
                     refresh();
                 }
             });
@@ -450,7 +462,9 @@ public class MainActivity extends Activity {
         tvSource.setText((engine.mode == MarketEngine.Mode.LIVE ? "● " + engine.source : "○ 本地模拟数据")
                 + (biased ? " · 模式演算" : ""));
         tvSource.setTextColor(engine.mode == MarketEngine.Mode.LIVE ? UP : 0xFF8A94A6);
-        tvHighLow.setText("24h高 " + Ui.price(c.high24) + "　24h低 " + Ui.price(c.low24));
+        // 显示层钳制：模式演算期间现价可能短暂越出真实 24h 高/低
+        tvHighLow.setText("24h高 " + Ui.price(Math.max(c.high24, c.price))
+                + "　24h低 " + Ui.price(Math.min(c.low24, c.price)));
         tvVol.setText("24h额 " + Ui.compact(c.quoteVol) + " USDT");
 
         for (int i = 0; i < engine.coins.size(); i++) {
@@ -512,74 +526,92 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- 委托 / 持仓列表
 
     private void renderOrders() {
-        orderContainer.removeAllViews();
-        labelOrders.setVisibility(store.orders.isEmpty() ? View.GONE : View.VISIBLE);
-        for (final Order o : store.orders) {
-            View v = getLayoutInflater().inflate(R.layout.item_order, orderContainer, false);
-            ((TextView) v.findViewById(R.id.tvOrderSide)).setText(o.side > 0 ? "买入开多" : "卖出开空");
-            ((TextView) v.findViewById(R.id.tvOrderLabel)).setText(o.base + "/USDT " + (int) o.leverage + "x");
-            ((TextView) v.findViewById(R.id.tvOrderDetail)).setText(
-                    "委托价 " + Ui.price(o.limitPrice) + " · 保证金 " + Ui.usdt(o.margin)
-                            + " · 数量 " + Ui.qty(o.qty()) + " " + o.base);
-            ((TextView) v.findViewById(R.id.tvOrderSub)).setText(
-                    "止盈 " + (o.tp > 0 ? Ui.price(o.tp) : "--")
-                            + " · 止损 " + (o.sl > 0 ? Ui.price(o.sl) : "--")
-                            + " · " + Ui.timeFull(o.time));
-
-            v.findViewById(R.id.btnCancel).setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v2) {
-                    store.cancel(o);
-                    toast("已撤单，冻结资金已返还");
-                    refresh();
-                }
-            });
-            orderContainer.addView(v, cardParams());
+        if (!sameOrders()) {
+            orderContainer.removeAllViews();
+            orderViews.clear();
+            orderBound.clear();
+            for (final Order o : store.orders) {
+                View v = getLayoutInflater().inflate(R.layout.item_order, orderContainer, false);
+                bindOrder(v, o);
+                orderContainer.addView(v, cardParams());
+                orderViews.add(v);
+                orderBound.add(o);
+            }
         }
+        labelOrders.setVisibility(store.orders.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private boolean sameOrders() {
+        if (orderBound.size() != store.orders.size()) return false;
+        for (int i = 0; i < orderBound.size(); i++)
+            if (orderBound.get(i) != store.orders.get(i)) return false;
+        return true;
+    }
+
+    private void bindOrder(View v, final Order o) {
+        ((TextView) v.findViewById(R.id.tvOrderSide)).setText(o.side > 0 ? "买入开多" : "卖出开空");
+        ((TextView) v.findViewById(R.id.tvOrderLabel)).setText(o.base + "/USDT " + (int) o.leverage + "x");
+        ((TextView) v.findViewById(R.id.tvOrderDetail)).setText(
+                "委托价 " + Ui.price(o.limitPrice) + " · 保证金 " + Ui.usdt(o.margin)
+                        + " · 数量 " + Ui.qty(o.qty()) + " " + o.base);
+        ((TextView) v.findViewById(R.id.tvOrderSub)).setText(
+                "止盈 " + (o.tp > 0 ? Ui.price(o.tp) : "--")
+                        + " · 止损 " + (o.sl > 0 ? Ui.price(o.sl) : "--")
+                        + " · " + Ui.timeFull(o.time));
+
+        v.findViewById(R.id.btnCancel).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v2) {
+                store.cancel(o);
+                toast("已撤单，冻结资金已返还");
+                refresh();
+            }
+        });
     }
 
     private void renderPositions() {
-        posContainer.removeAllViews();
+        if (!samePositions()) {
+            posContainer.removeAllViews();
+            posViews.clear();
+            posBound.clear();
+            for (final Position p : store.open) {
+                View v = getLayoutInflater().inflate(R.layout.item_position, posContainer, false);
+                bindPosition(v, p, true);
+                posContainer.addView(v, cardParams());
+                posViews.add(v);
+                posBound.add(p);
+            }
+        } else {
+            // 持仓没变：只刷新数字，不重建视图（滚动位置保持不动）
+            for (int i = 0; i < posViews.size(); i++) bindPosition(posViews.get(i), posBound.get(i), false);
+        }
         labelPositions.setVisibility(store.open.isEmpty() ? View.GONE : View.VISIBLE);
         boolean nothing = store.open.isEmpty() && store.orders.isEmpty();
         tvEmpty.setVisibility(nothing ? View.VISIBLE : View.GONE);
-        if (!nothing && store.open.isEmpty()) {
-            tvEmpty.setText("暂无持仓，委托成交后将自动开仓");
-        } else {
-            tvEmpty.setText(R.string.no_position);
-        }
+        tvEmpty.setText(!nothing && store.open.isEmpty()
+                ? "暂无持仓，委托成交后将自动开仓" : getString(R.string.no_position));
+    }
 
-        for (final Position p : store.open) {
-            View v = getLayoutInflater().inflate(R.layout.item_position, posContainer, false);
-            Coin c = engine.bySymbol(p.symbol);
-            double mark = c != null ? c.price : p.entry;
-            double pnl = p.adjust(p.unrealizedPnl(mark));
-            double roe = p.margin > 0 ? pnl / p.margin * 100 : 0;
+    private boolean samePositions() {
+        if (posBound.size() != store.open.size()) return false;
+        for (int i = 0; i < posBound.size(); i++)
+            if (posBound.get(i) != store.open.get(i)) return false;
+        return true;
+    }
 
+    /** full=true 绑定静态内容与点击事件；否则每秒只刷新动态数字 */
+    private void bindPosition(View v, final Position p, boolean full) {
+        Coin c = engine.bySymbol(p.symbol);
+        double mark = c != null ? c.price : p.entry;
+        double pnl = p.adjust(p.unrealizedPnl(mark));
+        double roe = p.margin > 0 ? pnl / p.margin * 100 : 0;
+
+        if (full) {
             TextView side = v.findViewById(R.id.tvSide);
             side.setText(p.side > 0 ? "多" : "空");
             side.setBackgroundResource(p.side > 0 ? R.drawable.pill_green : R.drawable.pill_red);
             side.setTextColor(p.side > 0 ? UP : DOWN);
-
             ((TextView) v.findViewById(R.id.tvPosSymbol)).setText(p.base + "/USDT");
             ((TextView) v.findViewById(R.id.tvLeverage)).setText((int) p.leverage + "x");
-
-            TextView pnlView = v.findViewById(R.id.tvPnl);
-            pnlView.setText(Ui.signed(pnl));
-            pnlView.setTextColor(pnl >= 0 ? UP : DOWN);
-
-            TextView roeView = v.findViewById(R.id.tvRoe);
-            roeView.setText(Ui.pct(roe));
-            roeView.setTextColor(roe >= 0 ? UP : DOWN);
-
-            ((TextView) v.findViewById(R.id.tvEntryRow)).setText(
-                    "开仓 " + Ui.price(p.entry) + " · 标记 " + Ui.price(mark)
-                            + " · 数量 " + Ui.qty(p.size) + " " + p.base
-                            + " · 保证金 " + Ui.usdt(p.margin));
-
-            ((TextView) v.findViewById(R.id.tvLiqRow)).setText(
-                    p.effectTag() + "强平 " + Ui.price(p.liqPrice())
-                            + (p.tp > 0 ? " · 止盈 " + Ui.price(p.tp) : "")
-                            + (p.sl > 0 ? " · 止损 " + Ui.price(p.sl) : ""));
 
             v.findViewById(R.id.btnTpSl).setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v2) { showTpSlDialog(p); }
@@ -593,8 +625,25 @@ public class MainActivity extends Activity {
                     refresh();
                 }
             });
-            posContainer.addView(v, cardParams());
         }
+
+        TextView pnlView = v.findViewById(R.id.tvPnl);
+        pnlView.setText(Ui.signed(pnl));
+        pnlView.setTextColor(pnl >= 0 ? UP : DOWN);
+
+        TextView roeView = v.findViewById(R.id.tvRoe);
+        roeView.setText(Ui.pct(roe));
+        roeView.setTextColor(roe >= 0 ? UP : DOWN);
+
+        ((TextView) v.findViewById(R.id.tvEntryRow)).setText(
+                "开仓 " + Ui.price(p.entry) + " · 标记 " + Ui.price(mark)
+                        + " · 数量 " + Ui.qty(p.size) + " " + p.base
+                        + " · 保证金 " + Ui.usdt(p.margin));
+
+        ((TextView) v.findViewById(R.id.tvLiqRow)).setText(
+                p.effectTag() + "强平 " + Ui.price(p.liqPrice())
+                        + (p.tp > 0 ? " · 止盈 " + Ui.price(p.tp) : "")
+                        + (p.sl > 0 ? " · 止损 " + Ui.price(p.sl) : ""));
     }
 
     private LinearLayout.LayoutParams cardParams() {
