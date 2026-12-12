@@ -47,10 +47,13 @@ public class MainActivity extends Activity {
     private TextView tvPosEquity, tvPosBalance, tvPosFloat;
     private TextView tvEquity, tvAssetBalance, tvAssetMargin, tvAssetPnl;
     private TextView tvStatTrades, tvStatWin, tvStatLiq, btnReset;
+    private TextView tvModeBadge, tvModeDesc;
+    private LinearLayout modeRow;
 
     private final ArrayList<LinearLayout> chipBoxes = new ArrayList<>();
     private final ArrayList<TextView> chipPrices = new ArrayList<>();
     private final ArrayList<TextView> tfBoxes = new ArrayList<>();
+    private final ArrayList<TextView> modeChips = new ArrayList<>();
 
     private int tab = 0;
     private BaseAdapter histAdapter;
@@ -123,9 +126,13 @@ public class MainActivity extends Activity {
         tvStatWin = findViewById(R.id.tvStatWin);
         tvStatLiq = findViewById(R.id.tvStatLiq);
         btnReset = findViewById(R.id.btnReset);
+        tvModeBadge = findViewById(R.id.tvModeBadge);
+        modeRow = findViewById(R.id.modeRow);
+        tvModeDesc = findViewById(R.id.tvModeDesc);
 
         buildChips();
         buildTimeframes();
+        buildModeRow();
         buildHistoryAdapter();
 
         tabMarket.setOnClickListener(new View.OnClickListener() {
@@ -243,6 +250,77 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------------------------------------------------------- 游戏模式
+
+    private void buildModeRow() {
+        final int[] modes = {TradeStore.MODE_NORMAL, TradeStore.MODE_BUFFETT, TradeStore.MODE_GAMBLER};
+        final String[] names = {"普通", "巴菲特", "赌神"};
+        for (int i = 0; i < names.length; i++) {
+            final int m = modes[i];
+            TextView t = new TextView(this);
+            t.setText(names[i]);
+            t.setGravity(android.view.Gravity.CENTER);
+            t.setTextSize(13);
+            t.setBackgroundResource(R.drawable.tf_bg);
+            t.setPadding(dp(6), dp(8), dp(6), dp(8));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = dp(6);
+            t.setLayoutParams(lp);
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    store.mode = m;
+                    store.save();
+                    syncModeUi();
+                    toast("已切换模式：" + modeName(m));
+                }
+            });
+            modeRow.addView(t);
+            modeChips.add(t);
+        }
+        syncModeUi();
+    }
+
+    private void syncModeUi() {
+        for (int i = 0; i < modeChips.size(); i++) {
+            boolean sel = i == store.mode;
+            TextView t = modeChips.get(i);
+            t.setSelected(sel);
+            t.setTextColor(sel ? 0xFF0B0E11 : 0xFF8A94A6);
+        }
+        tvModeDesc.setText(modeDesc(store.mode));
+        updateModeBadge();
+    }
+
+    private String modeName(int m) {
+        return m == TradeStore.MODE_BUFFETT ? "巴菲特模式"
+                : m == TradeStore.MODE_GAMBLER ? "赌神模式" : "普通模式";
+    }
+
+    private String modeDesc(int m) {
+        if (m == TradeStore.MODE_BUFFETT)
+            return "只要开仓就必赚：浮盈有保底、平仓至少 +3% 收益、永远不会被强平。";
+        if (m == TradeStore.MODE_GAMBLER)
+            return "按开仓顺序 5 笔一循环：前 4 笔必亏（-10%~-30% 保证金），第 5 笔必大赚（+120%~+300%）。";
+        return "真实规则：完全按行情盈亏，可能亏损，也可能被强平。";
+    }
+
+    private void updateModeBadge() {
+        if (store.mode == TradeStore.MODE_NORMAL) {
+            tvModeBadge.setVisibility(View.GONE);
+        } else if (store.mode == TradeStore.MODE_BUFFETT) {
+            tvModeBadge.setVisibility(View.VISIBLE);
+            tvModeBadge.setText("巴菲特模式");
+            tvModeBadge.setBackgroundResource(R.drawable.pill_orange);
+            tvModeBadge.setTextColor(0xFFF7931A);
+        } else {
+            tvModeBadge.setVisibility(View.VISIBLE);
+            tvModeBadge.setText("赌神模式");
+            tvModeBadge.setBackgroundResource(R.drawable.pill_purple);
+            tvModeBadge.setTextColor(0xFFA78BFA);
+        }
+    }
+
     // ---------------------------------------------------------------- 页面切换
 
     private void setTab(int t) {
@@ -291,6 +369,7 @@ public class MainActivity extends Activity {
 
         int pend = store.pendingCount();
         tabPositions.setText(pend > 0 ? "持仓 (" + pend + ")" : "持仓");
+        updateModeBadge();
 
         if (tab == 1) {
             tvPosEquity.setText(Ui.usdt(store.equity()));
@@ -375,7 +454,7 @@ public class MainActivity extends Activity {
             View v = getLayoutInflater().inflate(R.layout.item_position, posContainer, false);
             Coin c = engine.bySymbol(p.symbol);
             double mark = c != null ? c.price : p.entry;
-            double pnl = p.unrealizedPnl(mark);
+            double pnl = p.adjust(p.unrealizedPnl(mark));
             double roe = p.margin > 0 ? pnl / p.margin * 100 : 0;
 
             TextView side = v.findViewById(R.id.tvSide);
@@ -400,7 +479,7 @@ public class MainActivity extends Activity {
                             + " · 保证金 " + Ui.usdt(p.margin));
 
             ((TextView) v.findViewById(R.id.tvLiqRow)).setText(
-                    "强平 " + Ui.price(p.liqPrice())
+                    p.effectTag() + "强平 " + Ui.price(p.liqPrice())
                             + (p.tp > 0 ? " · 止盈 " + Ui.price(p.tp) : "")
                             + (p.sl > 0 ? " · 止损 " + Ui.price(p.sl) : ""));
 
@@ -452,7 +531,7 @@ public class MainActivity extends Activity {
                 if (isOpen) {
                     Coin c = engine.bySymbol(p.symbol);
                     double mark = c != null ? c.price : p.entry;
-                    double pnl = p.unrealizedPnl(mark);
+                    double pnl = p.adjust(p.unrealizedPnl(mark));
                     detail = "开仓 " + Ui.price(p.entry) + " · 浮动 " + Ui.signed(pnl);
                     TextView res = v.findViewById(R.id.tvResult);
                     res.setText(Ui.signed(pnl));
@@ -668,6 +747,18 @@ public class MainActivity extends Activity {
         root.addView(tpInput);
         root.addView(label("止损价（选填）"));
         root.addView(slInput);
+
+        if (store.mode != TradeStore.MODE_NORMAL) {
+            TextView modeTip = new TextView(this);
+            modeTip.setTextSize(11);
+            modeTip.setPadding(0, dp(10), 0, 0);
+            modeTip.setTextColor(store.mode == TradeStore.MODE_BUFFETT ? 0xFFF7931A : 0xFFA78BFA);
+            modeTip.setText("当前模式：" + modeName(store.mode) + " —— "
+                    + (store.mode == TradeStore.MODE_BUFFETT
+                    ? "本单开仓即受保护，永不亏损"
+                    : "5 笔一循环：前 4 笔必亏，第 5 笔必大赚"));
+            root.addView(modeTip);
+        }
 
         TextView info = new TextView(this);
         info.setTextColor(0xFF8A94A6);

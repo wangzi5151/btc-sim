@@ -13,6 +13,10 @@ public class Position {
     public long openTime;
     public double tp, sl;     // 止盈/止损价，0 = 未设置
 
+    // 游戏模式效果（开仓时确定，随持仓生效）
+    public int effect = 0;    // 0 普通 / 1 巴菲特 / 2 赌神·连跪 / 3 赌神·大赚
+    public double target = 0; // 模式目标金额（USDT）
+
     // 平仓后填充
     public boolean closed;
     public double closePrice;
@@ -40,6 +44,34 @@ public class Position {
     public double liqPrice() {
         double m = 0.95 / Math.max(leverage, 1e-9);
         return side > 0 ? entry * (1 - m) : entry * (1 + m);
+    }
+
+    /**
+     * 模式修正后的盈亏：行情数据保持真实，只对虚拟账户的盈亏结果按模式规则修正。
+     * 修正量随持仓时间线性生效（30 秒内铺满），开仓瞬间不会出现突兀数字。
+     */
+    public double adjust(double raw) {
+        double r = ramp();
+        if (effect == 1) return Math.max(raw, target * r);          // 巴菲特：永远不亏
+        if (effect == 2) return Math.min(raw, -target * r);         // 赌神：前4笔必亏
+        if (effect == 3) return Math.max(raw, target * r);          // 赌神：第5笔必大赚
+        return raw;
+    }
+
+    private double ramp() {
+        long held = System.currentTimeMillis() - openTime;
+        if (held <= 0) return 0.05;
+        return Math.max(0.05, Math.min(1.0, held / 30000.0));
+    }
+
+    /** 持仓卡上的模式角标文案，普通模式为空 */
+    public String effectTag() {
+        switch (effect) {
+            case 1: return "巴菲护航 · ";
+            case 2: return "赌神·连跪 · ";
+            case 3: return "赌神·大赚 · ";
+            default: return "";
+        }
     }
 
     public boolean hitTp(double price) {

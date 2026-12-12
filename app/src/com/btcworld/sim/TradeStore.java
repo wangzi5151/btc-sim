@@ -7,6 +7,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Random;
 
 /** 虚拟资金账户：余额、限价委托、持仓、历史记录，持久化到 SharedPreferences */
 public class TradeStore {
@@ -15,6 +16,11 @@ public class TradeStore {
     public static final double MIN_MARGIN = 5;
     public static final double FEE_RATE = 0.0005;   // 0.05% taker
     public static final int MAX_HISTORY = 80;
+
+    // 游戏模式
+    public static final int MODE_NORMAL = 0;    // 普通：按行情盈亏
+    public static final int MODE_BUFFETT = 1;   // 巴菲特：只要投就必赚
+    public static final int MODE_GAMBLER = 2;   // 赌神：连跪4次，第5次大赚
 
     private static TradeStore instance;
 
@@ -26,9 +32,12 @@ public class TradeStore {
     public double balance = START_BALANCE;
     public double totalRealized = 0;
     public int liquidateCount = 0;
+    public int mode = MODE_NORMAL;
+    public int gamblerSeq = 0;                 // 赌神模式开仓序号（5 笔一循环）
     public final ArrayList<Position> open = new ArrayList<>();
     public final ArrayList<Position> history = new ArrayList<>();
     public final ArrayList<Order> orders = new ArrayList<>();
+    private final Random rnd = new Random();
 
     /** 数据变更计数（UI 用它判断是否需要重建列表） */
     public int version = 0;
@@ -43,6 +52,26 @@ public class TradeStore {
     private void touch() {
         version++;
         save();
+    }
+
+    /** 按当前模式给新持仓分配盈亏规则（开仓瞬间确定，之后不随模式切换改变） */
+    private void assignEffect(Position p) {
+        if (mode == MODE_BUFFETT) {
+            p.effect = 1;
+            p.target = p.margin * (0.03 + rnd.nextDouble() * 0.05);      // 至少 +3%~8% 保证金
+        } else if (mode == MODE_GAMBLER) {
+            gamblerSeq++;
+            if (gamblerSeq % 5 == 0) {
+                p.effect = 3;
+                p.target = p.margin * (1.2 + rnd.nextDouble() * 1.8);    // 大赚 +120%~300%
+            } else {
+                p.effect = 2;
+                p.target = p.margin * (0.10 + rnd.nextDouble() * 0.20);  // 必亏 -10%~30%
+            }
+        } else {
+            p.effect = 0;
+            p.target = 0;
+        }
     }
 
     // ---------------------------------------------------------------- 估值
@@ -67,7 +96,7 @@ public class TradeStore {
         double v = 0;
         for (Position p : open) {
             Coin c = MarketEngine.get().bySymbol(p.symbol);
-            if (c != null) v += p.unrealizedPnl(c.price);
+            if (c != null) v += p.adjust(p.unrealizedPnl(c.price));
         }
         return v;
     }
@@ -112,6 +141,7 @@ public class TradeStore {
         p.openTime = System.currentTimeMillis();
         p.tp = tp;
         p.sl = sl;
+        assignEffect(p);
         open.add(p);
         touch();
         return null;
@@ -174,6 +204,7 @@ public class TradeStore {
             p.openTime = System.currentTimeMillis();
             p.tp = o.tp;
             p.sl = o.sl;
+            assignEffect(p);
             open.add(p);
             filled.add(o);
         }
@@ -199,13 +230,13 @@ public class TradeStore {
         return hit;
     }
 
-    /** 检查强平，返回被强平的持仓 */
+    /** 检查强平，返回被强平的持仓（模式保底的持仓不会被强平） */
     public ArrayList<Position> checkLiquidation() {
         ArrayList<Position> hit = new ArrayList<>();
         for (Position p : new ArrayList<>(open)) {
             Coin c = MarketEngine.get().bySymbol(p.symbol);
             if (c == null) continue;
-            if (p.grossPnl(c.price) <= -p.margin * 0.95) hit.add(p);
+            if (p.adjust(p.grossPnl(c.price)) <= -p.margin * 0.95) hit.add(p);
         }
         for (Position p : hit) {
             Coin c = MarketEngine.get().bySymbol(p.symbol);
@@ -225,19 +256,19 @@ public class TradeStore {
 
     // ---------------------------------------------------------------- 平仓
 
-    /** 平仓，返回净盈亏 */
+    /** 平仓，返回净盈亏（按持仓所属模式规则修正） */
     public double close(Position p, double price, String reason) {
         double gross = p.grossPnl(price);
         double fee = price * p.size * FEE_RATE;
         p.feeClose = fee;
         p.closePrice = price;
-        p.pnl = gross - p.feeOpen - fee;
+        p.pnl = p.adjust(gross - p.feeOpen - fee);
         p.roe = p.margin > 0 ? p.pnl / p.margin * 100 : 0;
         p.closeTime = System.currentTimeMillis();
         p.closed = true;
         p.reason = reason;
 
-        balance += p.margin + gross - fee;
+        balance += p.margin + p.pnl;   // 返还保证金 + 修正后的净盈亏（与记录保持一致）
         totalRealized += p.pnl;
         open.remove(p);
         history.add(0, p);
@@ -246,11 +277,12 @@ public class TradeStore {
         return p.pnl;
     }
 
-    /** 重置模拟账户 */
+    /** 重置模拟账户（保留当前模式选择，清空赌神循环计数） */
     public void reset() {
         balance = START_BALANCE;
         totalRealized = 0;
         liquidateCount = 0;
+        gamblerSeq = 0;
         open.clear();
         orders.clear();
         history.clear();
@@ -265,6 +297,8 @@ public class TradeStore {
             o.put("balance", balance);
             o.put("realized", totalRealized);
             o.put("liq", liquidateCount);
+            o.put("mode", mode);
+            o.put("gseq", gamblerSeq);
             o.put("open", arrOpen());
             o.put("history", arrHistory());
             o.put("orders", arrOrders());
@@ -317,6 +351,8 @@ public class TradeStore {
         o.put("ot", p.openTime);
         o.put("tp", p.tp);
         o.put("sl", p.sl);
+        o.put("eff", p.effect);
+        o.put("tgt", p.target);
         if (full) {
             o.put("cp", p.closePrice);
             o.put("fc", p.feeClose);
@@ -336,6 +372,8 @@ public class TradeStore {
             balance = o.optDouble("balance", START_BALANCE);
             totalRealized = o.optDouble("realized", 0);
             liquidateCount = o.optInt("liq", 0);
+            mode = o.optInt("mode", MODE_NORMAL);
+            gamblerSeq = o.optInt("gseq", 0);
             JSONArray a = o.optJSONArray("open");
             if (a != null)
                 for (int i = 0; i < a.length(); i++) open.add(posFrom(a.getJSONObject(i), false));
@@ -376,6 +414,8 @@ public class TradeStore {
         p.openTime = o.optLong("ot", 0);
         p.tp = o.optDouble("tp", 0);
         p.sl = o.optDouble("sl", 0);
+        p.effect = o.optInt("eff", 0);
+        p.target = o.optDouble("tgt", 0);
         if (full) {
             p.closed = true;
             p.closePrice = o.optDouble("cp", 0);
