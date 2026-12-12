@@ -30,14 +30,13 @@ public class Position {
         return (mark - entry) * size * side;
     }
 
-    /** 持仓中：浮盈浮亏（不含手续费，手续费已在余额中扣除） */
-    public double unrealizedPnl(double mark) {
-        return grossPnl(mark);
-    }
-
-    /** 已平仓：净盈亏 = 毛盈亏 - 开/平手续费 */
-    public double realizedPnl(double mark) {
-        return grossPnl(mark) - feeOpen - feeClose;
+    /**
+     * 净盈亏（显示与结算统一口径）= 毛盈亏 − 开仓费 − 平仓费，再按模式修正。
+     * 持仓卡上显示的就是平仓时结算的数字，不存在"显示赚、结算亏"。
+     */
+    public double netPnl(double price) {
+        double feeClose = price * size * TradeStore.FEE_RATE;
+        return adjust(grossPnl(price) - feeOpen - feeClose);
     }
 
     /** 预估强平价（与引擎 -95% 保证金强平线一致） */

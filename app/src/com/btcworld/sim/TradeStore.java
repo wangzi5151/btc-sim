@@ -142,7 +142,7 @@ public class TradeStore {
         double v = 0;
         for (Position p : open) {
             Coin c = MarketEngine.get().bySymbol(p.symbol);
-            if (c != null) v += p.adjust(p.unrealizedPnl(c.price));
+            if (c != null) v += p.netPnl(c.price);
         }
         return v;
     }
@@ -281,7 +281,7 @@ public class TradeStore {
         for (Position p : new ArrayList<>(open)) {
             Coin c = MarketEngine.get().bySymbol(p.symbol);
             if (c == null) continue;
-            if (p.adjust(p.grossPnl(c.price)) <= -p.margin * 0.95) {
+            if (p.netPnl(c.price) <= -p.margin * 0.95) {
                 close(p, c.price, "强平");
                 liquidateCount++;
                 hit.add(p);
@@ -299,19 +299,24 @@ public class TradeStore {
 
     // ---------------------------------------------------------------- 平仓
 
-    /** 平仓，返回净盈亏（按持仓所属模式规则修正） */
+    /** 平仓入账金额（纯函数，便于单测）= 保证金 + 开仓费 + 净盈亏
+     *  开仓费在开仓时已从余额扣除，这里返还，避免重复扣费 */
+    public static double settleCredit(Position p, double price) {
+        return p.margin + p.feeOpen + p.netPnl(price);
+    }
+
+    /** 平仓，返回净盈亏（与持仓卡显示同一公式） */
     public double close(Position p, double price, String reason) {
-        double gross = p.grossPnl(price);
         double fee = price * p.size * FEE_RATE;
         p.feeClose = fee;
         p.closePrice = price;
-        p.pnl = p.adjust(gross - p.feeOpen - fee);
+        p.pnl = p.netPnl(price);                     // 与持仓卡显示完全一致
         p.roe = p.margin > 0 ? p.pnl / p.margin * 100 : 0;
         p.closeTime = System.currentTimeMillis();
         p.closed = true;
         p.reason = reason;
 
-        balance += p.margin + p.pnl;   // 返还保证金 + 修正后的净盈亏（与记录保持一致）
+        balance += settleCredit(p, price);           // 返还保证金 + 开仓费 + 净盈亏
         totalRealized += p.pnl;
         open.remove(p);
         history.add(0, p);

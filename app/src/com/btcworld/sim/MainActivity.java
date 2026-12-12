@@ -616,7 +616,7 @@ public class MainActivity extends Activity {
     private void bindPosition(View v, final Position p, boolean full) {
         Coin c = engine.bySymbol(p.symbol);
         double mark = c != null ? c.price : p.entry;
-        double pnl = p.adjust(p.unrealizedPnl(mark));
+        double pnl = p.netPnl(mark);                 // 与结算同一公式：显示即结算
         double roe = p.margin > 0 ? pnl / p.margin * 100 : 0;
 
         if (full) {
@@ -692,7 +692,7 @@ public class MainActivity extends Activity {
                 if (isOpen) {
                     Coin c = engine.bySymbol(p.symbol);
                     double mark = c != null ? c.price : p.entry;
-                    double pnl = p.adjust(p.unrealizedPnl(mark));
+                    double pnl = p.netPnl(mark);    // 与结算同一公式：显示即结算
                     detail = "开仓 " + Ui.price(p.entry) + " · 浮动 " + Ui.signed(pnl);
                     TextView res = v.findViewById(R.id.tvResult);
                     res.setText(Ui.signed(pnl));
